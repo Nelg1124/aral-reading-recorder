@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ARAL Reading Plus – Secure Recorder</title>
+<style>
+*{box-sizing:border-box}body{margin:0;padding:24px;background:#eef4fb;font-family:Arial,sans-serif;color:#17365d}
+.card{max-width:680px;margin:30px auto;background:#fff;border-radius:18px;padding:26px;box-shadow:0 8px 28px #15365b18}
+h1{font-size:22px;margin-top:0}.muted{color:#62748a;font-size:14px;line-height:1.5}
+button{border:0;border-radius:9px;padding:12px 18px;margin:6px 6px 6px 0;background:#1769aa;color:#fff;font-weight:bold;cursor:pointer}
+button:disabled{opacity:.45;cursor:not-allowed}.secondary{background:#e8f1fb;color:#17436d}
+.status{padding:12px;background:#f2f7fc;border-radius:9px;margin:14px 0;min-height:44px}
+audio{width:100%;margin:12px 0}textarea{width:100%;min-height:90px;padding:10px;border:1px solid #ccd8e5;border-radius:8px}
+.timer{font-size:28px;font-weight:bold;color:#1769aa}
+</style>
+</head>
+<body><main class="card">
+<h1>🎙 ARAL Reading Plus – Reading Recorder</h1>
+<p class="muted">Read the assigned passage aloud. Your browser may ask permission to use the microphone. This recorder page is hosted separately over HTTPS so it can request microphone access.</p>
+<p><strong id="taskTitle">Reading Assessment</strong></p>
+<div class="timer" id="timer">00:00</div>
+<div class="status" id="status">Press Start Recording and allow microphone access when asked.</div>
+<button id="start" onclick="startRecording()">● Start Recording</button>
+<button id="stop" class="secondary" onclick="stopRecording()" disabled>■ Stop</button>
+<audio id="preview" controls hidden></audio>
+<label for="transcript"><strong>Speech transcript (if supported)</strong></label>
+<textarea id="transcript" placeholder="Speech recognition may fill this automatically. You may review the text."></textarea>
+<div><button id="send" onclick="sendToAral()" disabled>Send Recording to ARAL</button><button class="secondary" onclick="window.close()">Close</button></div>
+<p class="muted">The recording is transferred to the ARAL page you opened this window from. It is not saved permanently until you press Submit Recording in ARAL.</p>
+</main>
+<script>
+const params=new URLSearchParams(location.search);
+const returnOrigin=params.get('returnOrigin')||'';
+document.getElementById('taskTitle').textContent=(params.get('title')||'Reading Assessment')+' • Week '+(params.get('week')||'')+' / Session '+(params.get('session')||'');
+let recorder=null,chunks=[],blob=null,started=0,timerId=null,recognition=null,duration=0;
+const $=id=>document.getElementById(id);
+function setStatus(s){$('status').textContent=s}
+function startTimer(){timerId=setInterval(()=>{let n=Math.floor((Date.now()-started)/1000);$('timer').textContent=String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')},250)}
+async function startRecording(){
+ try{
+  if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder)throw Error('This browser does not support audio recording. Use updated Chrome, Edge, or Safari.');
+  const stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  chunks=[];blob=null;duration=0;$('send').disabled=true;$('preview').hidden=true;$('transcript').value='';
+  const mime=MediaRecorder.isTypeSupported('audio/webm;codecs=opus')?'audio/webm;codecs=opus':(MediaRecorder.isTypeSupported('audio/mp4')?'audio/mp4':'');
+  recorder=new MediaRecorder(stream,mime?{mimeType:mime}:{});
+  recorder.ondataavailable=e=>{if(e.data&&e.data.size)chunks.push(e.data)};
+  recorder.onstop=()=>{
+   blob=new Blob(chunks,{type:recorder.mimeType||'audio/webm'});duration=Math.max(1,Math.round((Date.now()-started)/1000));
+   $('preview').src=URL.createObjectURL(blob);$('preview').hidden=false;$('send').disabled=false;
+   stream.getTracks().forEach(t=>t.stop());clearInterval(timerId);setStatus('Recording ready. Listen to it, then send it to ARAL.');
+  };
+  recorder.start();started=Date.now();startTimer();$('start').disabled=true;$('stop').disabled=false;setStatus('Recording… Read the passage clearly.');
+  const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
+  if(SR){recognition=new SR();recognition.continuous=true;recognition.interimResults=true;recognition.lang='en-US';recognition.onresult=e=>{let t='';for(let i=0;i<e.results.length;i++)t+=e.results[i][0].transcript+' ';$('transcript').value=t.trim()};recognition.onerror=()=>{};try{recognition.start()}catch(e){}}
+ }catch(e){setStatus(e.message||String(e))}
+}
+function stopRecording(){
+ if(recorder&&recorder.state!=='inactive')recorder.stop();
+ if(recognition){try{recognition.stop()}catch(e){}}
+ $('start').disabled=false;$('stop').disabled=true;
+}
+async function sendToAral(){
+ try{
+  if(!blob)throw Error('Please record your reading first.');
+  if(blob.size>8*1024*1024)throw Error('Recording exceeds 8 MB. Please make a shorter recording.');
+  if(!window.opener||window.opener.closed)throw Error('The ARAL activity window is no longer available. Keep it open and reopen the recorder.');
+  if(!returnOrigin)throw Error('Missing return address. Close this page and open the recorder again from ARAL.');
+  const reader=new FileReader(),dataUrl=await new Promise((resolve,reject)=>{reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(blob)});
+  window.opener.postMessage({type:'ARAL_AUDIO_READY',dataUrl,seconds:duration,transcript:$('transcript').value},returnOrigin);
+  setStatus('Recording sent to ARAL. Return to the ARAL tab and press Submit Recording.');
+  $('send').disabled=true;
+ }catch(e){setStatus(e.message||String(e))}
+}
+</script></body></html>
